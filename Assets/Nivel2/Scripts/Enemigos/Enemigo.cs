@@ -54,6 +54,10 @@ public class Enemigo : MonoBehaviour
     private int direccion = 1; // 1 = derecha, -1 = izquierda
     private float contadorAtaque = 0f;
     private bool atacando = false;
+    // Momento en que empezó el ataque: si la animación se corta y no llega a avisar
+    // del final (EventoFinAtaque), el esqueleto se quedaba congelado para siempre
+    private float inicioAtaque;
+    private const float DuracionMaximaAtaque = 2f;
     private bool muerto = false;
     private bool enterrado = false;
     private int vidaMaxima;
@@ -119,6 +123,11 @@ public class Enemigo : MonoBehaviour
             return;
         }
 
+        if (atacando && Time.time - inicioAtaque > DuracionMaximaAtaque)
+        {
+            atacando = false;
+        }
+
         if (atacando)
         {
             if (tipo == TipoEnemigo.Espadachin)
@@ -158,8 +167,36 @@ public class Enemigo : MonoBehaviour
             direccion = 1;
         }
 
+        // Si delante no hay suelo, se da la vuelta en vez de caerse
+        if (!HaySueloDelante(direccion))
+        {
+            direccion = -direccion;
+        }
+
         rb.linearVelocity = new Vector2(direccion * velocidad, rb.linearVelocity.y);
         Girar();
+    }
+
+    // true si hay suelo justo delante de sus pies (para no caerse por los bordes)
+    bool HaySueloDelante(int dir)
+    {
+        Bounds b = col.bounds;
+        Vector2 origen = new Vector2(dir > 0 ? b.max.x + 0.15f : b.min.x - 0.15f, b.min.y + 0.1f);
+        foreach (RaycastHit2D h in Physics2D.RaycastAll(origen, Vector2.down, 1.2f))
+        {
+            if (!h.collider.isTrigger && h.collider != col && !h.collider.CompareTag("Player"))
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    // Anda en la dirección indicada, pero se para al borde de una plataforma
+    void Andar(int dir)
+    {
+        float vx = HaySueloDelante(dir) ? dir * velocidad : 0f;
+        rb.linearVelocity = new Vector2(vx, rb.linearVelocity.y);
     }
 
     // Va hacia el jugador y ataca al llegar; el fusilero se aleja si lo tiene demasiado cerca
@@ -183,14 +220,14 @@ public class Enemigo : MonoBehaviour
         {
             direccion = -direccion;
             Girar();
-            rb.linearVelocity = new Vector2(direccion * velocidad, rb.linearVelocity.y);
+            Andar(direccion);
             return;
         }
 
         if (distancia > distanciaAtaque)
         {
-            // Todavía está lejos: andamos hacia él
-            rb.linearVelocity = new Vector2(direccion * velocidad, rb.linearVelocity.y);
+            // Todavía está lejos: andamos hacia él (sin tirarse por el borde)
+            Andar(direccion);
         }
         else
         {
@@ -207,6 +244,7 @@ public class Enemigo : MonoBehaviour
     void Atacar()
     {
         atacando = true;
+        inicioAtaque = Time.time;
         contadorAtaque = tiempoEntreAtaques;
         anim.SetTrigger("Atacar");
 
@@ -318,6 +356,8 @@ public class Enemigo : MonoBehaviour
 
         vida = vida - cantidad;
         atacando = false;
+        // Ruido de huesos al recibir el golpe
+        Sonido.Play("Sonidos/esqueleto_golpe", 0.6f, 0.1f);
 
         if (barraVida != null)
         {
@@ -339,6 +379,9 @@ public class Enemigo : MonoBehaviour
     {
         muerto = true;
         anim.SetBool("Muerto", true);
+        GameManager.RegistrarEnemigo();
+        // El esqueleto se desmorona
+        Sonido.Play("Sonidos/esqueleto_muerte", 0.7f, 0.05f);
 
         // Un esqueleto muerto ya no necesita barra
         if (barraVida != null)

@@ -3,8 +3,8 @@ using UnityEngine;
 using UnityEngine.InputSystem;
 
 // Movimiento y ataque del jugador. Es el mismo en los 3 niveles.
-// Teclado: A/D andar, W saltar, clic izquierdo atacar.
-// En Android los botones táctiles (ControlesMovil) imitan esas mismas teclas.
+// Los controles los lee Controles.cs: teclado (A/D andar, W saltar, J o clic izquierdo atacar,
+// se pueden cambiar en Opciones > Controles), mando y, en Android, los botones táctiles (ControlesMovil).
 [RequireComponent(typeof(Rigidbody2D), typeof(Animator), typeof(BoxCollider2D))]
 public class PlayerMov : MonoBehaviour
 {
@@ -24,6 +24,17 @@ public class PlayerMov : MonoBehaviour
     // Sonido del espadazo. Solo está puesto en el nivel 2; si se deja vacío no suena nada.
     [SerializeField] private AudioClip sonidoAtaque;
     [SerializeField, Range(0f, 1f)] private float volumenAtaque = 0.7f;
+    // Sonido al saltar (si se deja vacío se usa Resources/Sonidos/salto)
+    [SerializeField] private AudioClip sonidoSalto;
+    [SerializeField, Range(0f, 1f)] private float volumenSalto = 0.35f;
+
+    // Ayudas al salto para que el control se sienta mejor:
+    // - "coyote time": se puede saltar un instante después de salir de una plataforma
+    // - "buffer": si pulsas W justo antes de tocar el suelo, el salto se hace al aterrizar
+    // - salto variable: si sueltas W pronto, el salto es más bajo
+    [SerializeField, Min(0f)] private float tiempoCoyote = 0.1f;
+    [SerializeField, Min(0f)] private float tiempoBufferSalto = 0.12f;
+    [SerializeField, Range(0.1f, 1f)] private float cortarSaltoAlSoltar = 0.5f;
 
     // Daño extra de las dagas. Es "static" para que no se borre al cambiar de escena
     // y así las mejoras del nivel 1 sigan en los niveles 2 y 3.
@@ -48,6 +59,9 @@ public class PlayerMov : MonoBehaviour
     private float nextAttackTime;
     private bool isGrounded = true;
     private bool jumpRequested;
+    private bool jumpReleased;
+    private float lastGroundedTime = -10f;
+    private float lastJumpPressTime = -10f;
 
     // Se ejecuta cada vez que empieza el juego (también al darle a Play en el editor).
     // Hace falta porque el proyecto no recarga los scripts al darle a Play,
@@ -79,8 +93,20 @@ public class PlayerMov : MonoBehaviour
         anim = GetComponent<Animator>();
         bodyCollider = GetComponent<Collider2D>();
         spriteRenderer = GetComponent<SpriteRenderer>();
+        // Las partículas (polvo, chispas...) se dibujan en la misma capa que el jugador
+        Particulas.UsarCapaDe(spriteRenderer);
 
-        if (sonidoAtaque != null)
+        // Si en este nivel no se puso sonido, se usan los sonidos comunes de Resources/Sonidos
+        if (sonidoAtaque == null)
+        {
+            sonidoAtaque = Resources.Load<AudioClip>("Sonidos/ataque_jugador");
+        }
+        if (sonidoSalto == null)
+        {
+            sonidoSalto = Resources.Load<AudioClip>("Sonidos/salto");
+        }
+
+        if (sonidoAtaque != null || sonidoSalto != null)
         {
             efectos = gameObject.AddComponent<AudioSource>();
             efectos.playOnAwake = false;
@@ -92,36 +118,36 @@ public class PlayerMov : MonoBehaviour
     // Lee los controles y actualiza la orientación y las animaciones.
     private void Update()
     {
-        Keyboard keyboard = Keyboard.current;
-        horizontalInput = 0f;
+        // -1 izquierda, +1 derecha (si se pulsan las dos se queda quieto)
+        horizontalInput = Controles.Horizontal();
 
-        if (keyboard != null)
+        // Se guarda cuándo se pulsó; FixedUpdate decide si se puede saltar (suelo, coyote, buffer)
+        if (Controles.Pulsada(Accion.Saltar))
         {
-            // A = izquierda (-1), D = derecha (+1); si se pulsan las dos se queda quieto
-            if (keyboard.aKey.isPressed) horizontalInput -= 1f;
-            if (keyboard.dKey.isPressed) horizontalInput += 1f;
-
-            // Solo se puede saltar si está tocando el suelo
-            if (keyboard.wKey.wasPressedThisFrame && isGrounded)
-            {
-                jumpRequested = true;
-            }
+            lastJumpPressTime = Time.time;
+            jumpRequested = true;
+        }
+        if (Controles.Soltada(Accion.Saltar))
+        {
+            jumpReleased = true;
         }
 
         // Ataque: en el suelo, cuando ha pasado el tiempo de espera,
-        // y sin estar pulsando la "E" de un objeto del nivel 1
+        // y sin estar haciendo clic en la "E" de un objeto del nivel 1
         Mouse mouse = Mouse.current;
-        if (mouse != null && mouse.leftButton.wasPressedThisFrame
-            && isGrounded && Time.time >= nextAttackTime
-            && !ItemPickup.IsPointerOverPrompt(mouse.position.ReadValue()))
+        bool clicEnObjeto = mouse != null && mouse.leftButton.wasPressedThisFrame
+            && ItemPickup.IsPointerOverPrompt(mouse.position.ReadValue());
+        if (Controles.Pulsada(Accion.Atacar) && !clicEnObjeto
+            && isGrounded && Time.time >= nextAttackTime)
         {
             enemiesHitThisAttack.Clear();
             // La animación de ataque llama a OnAnimationAttackHit en el momento del golpe
             anim.SetTrigger(AttackHash);
             nextAttackTime = Time.time + attackCooldown;
 
-            if (efectos != null)
+            if (efectos != null && sonidoAtaque != null)
             {
+                efectos.pitch = Random.Range(0.92f, 1.08f);
                 efectos.PlayOneShot(sonidoAtaque, volumenAtaque);
             }
         }
@@ -143,6 +169,8 @@ public class PlayerMov : MonoBehaviour
         // (Con un rayo no se detectaban las plataformas del nivel 1.)
         Vector2 feet = new Vector2(bodyCollider.bounds.center.x, bodyCollider.bounds.min.y);
         Vector2 feetSize = new Vector2(bodyCollider.bounds.size.x * 0.9f, groundCheckDistance);
+        bool estabaEnElSuelo = isGrounded;
+        float velocidadCaida = rb.linearVelocity.y;
         isGrounded = false;
         foreach (Collider2D ground in Physics2D.OverlapBoxAll(feet, feetSize, 0f, groundLayers))
         {
@@ -153,18 +181,48 @@ public class PlayerMov : MonoBehaviour
             }
         }
 
+        // Polvo al aterrizar tras una caída
+        if (isGrounded && !estabaEnElSuelo && velocidadCaida < -4f)
+        {
+            Particulas.Polvo(feet, 7);
+        }
+
         // La velocidad horizontal la ponemos nosotros; la vertical la deja la gravedad
         Vector2 velocity = rb.linearVelocity;
         velocity.x = horizontalInput * movementSpeed;
 
-        if (jumpRequested && isGrounded)
+        if (isGrounded)
+        {
+            lastGroundedTime = Time.time;
+        }
+
+        // Salta si pulsó hace poco (buffer) y está en el suelo o acaba de dejarlo (coyote)
+        bool pulsoHacePoco = jumpRequested || Time.time - lastJumpPressTime <= tiempoBufferSalto;
+        bool puedeSaltar = Time.time - lastGroundedTime <= tiempoCoyote && velocity.y <= 0.1f;
+        if (pulsoHacePoco && puedeSaltar)
         {
             velocity.y = jumpForce;
             isGrounded = false;
+            lastGroundedTime = -10f;
+            lastJumpPressTime = -10f;
+            jumpReleased = false;
+            Particulas.Polvo(feet, 5);
+            if (efectos != null && sonidoSalto != null)
+            {
+                efectos.pitch = Random.Range(0.95f, 1.05f);
+                efectos.PlayOneShot(sonidoSalto, volumenSalto);
+            }
+        }
+
+        // Si suelta W mientras sube, el salto se corta (salto más bajo)
+        if (jumpReleased && velocity.y > 0f)
+        {
+            velocity.y *= cortarSaltoAlSoltar;
         }
 
         rb.linearVelocity = velocity;
         jumpRequested = false;
+        jumpReleased = false;
     }
 
     // true si el jugador ya ha cogido una daga (en este nivel o en uno anterior)
@@ -187,14 +245,15 @@ public class PlayerMov : MonoBehaviour
     }
 
     // Evento del clip de ataque: daña una vez por golpe a lo que haya delante del jugador:
-    // el jefe (nivel 3), los enemigos del nivel 1 y los esqueletos del nivel 2.
+    // el jefe y las setas (nivel 3), los enemigos del nivel 1 y los esqueletos del nivel 2.
     public void OnAnimationAttackHit()
     {
         // Caja de ataque delante del jugador, hacia el lado al que mira
         float facingDirection = spriteRenderer != null && spriteRenderer.flipX ? -1f : 1f;
         Vector2 attackCenter = new Vector2(bodyCollider.bounds.center.x, bodyCollider.bounds.center.y)
-            + Vector2.right * facingDirection * (attackRange * 0.65f);
+            + Vector2.right * facingDirection * (attackRange * 0.5f);
         Vector2 attackSize = new Vector2(attackRange, attackHeight);
+        int golpeadosAntes = enemiesHitThisAttack.Count;
 
         foreach (Collider2D hit in Physics2D.OverlapBoxAll(attackCenter, attackSize, 0f))
         {
@@ -203,6 +262,13 @@ public class PlayerMov : MonoBehaviour
             if (boss != null && enemiesHitThisAttack.Add(boss.gameObject))
             {
                 boss.TakeDamage(attackDamage);
+            }
+
+            // Setas del bosque del nivel 3
+            EnemigoBosque seta = hit.GetComponentInParent<EnemigoBosque>();
+            if (seta != null && enemiesHitThisAttack.Add(seta.gameObject))
+            {
+                seta.TakeDamage(attackDamage);
             }
 
             // Enemigos del nivel 1 (vida con decimales)
@@ -218,6 +284,12 @@ public class PlayerMov : MonoBehaviour
             {
                 enemigoNivel2.RecibirDano(damageNivel2 + Mathf.FloorToInt(danoExtra / danoPorDaga));
             }
+        }
+
+        // Golpe que acierta: suena un impacto seco (en los 3 niveles)
+        if (enemiesHitThisAttack.Count > golpeadosAntes)
+        {
+            Sonido.Play("Sonidos/golpe_acierto", 0.6f, 0.08f);
         }
     }
 }
