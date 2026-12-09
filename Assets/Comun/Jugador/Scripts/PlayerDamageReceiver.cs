@@ -17,17 +17,30 @@ namespace Botellous
         [SerializeField] private BarraVida barraVida;
         // Segundos que tarda en reiniciarse el nivel al morir
         [SerializeField] private float segundosReinicio = 2f;
+        // Tras un golpe, el jugador es invulnerable un momento (parpadea) para que dos golpes
+        // seguidos en el mismo instante no le quiten media vida de golpe.
+        [SerializeField, Min(0f)] private float invulnerableTrasGolpe = 0.4f;
+        // Sonido al recibir daño (si se deja vacío se usa Resources/Sonidos/jugador_herido)
+        [SerializeField] private AudioClip sonidoHerido;
 
         private bool isDead;
+
+        // Vida máxima actual (la usa la caída a la sala secreta del nivel 2 para quitar la mitad)
+        public float MaxHealth => maxHealth;
         private SpriteRenderer spriteRenderer;
         // Tiempo que le queda al jugador para seguir en rojo tras un golpe
         private float tiempoRojo = 0f;
+        private float invulnerableHasta = 0f;
 
         // Restaura la vida al comenzar la partida.
         private void Awake()
         {
             currentHealth = maxHealth;
             spriteRenderer = GetComponent<SpriteRenderer>();
+            if (sonidoHerido == null)
+            {
+                sonidoHerido = Resources.Load<AudioClip>("Sonidos/jugador_herido");
+            }
         }
 
         // Pone la barra llena al empezar el nivel
@@ -42,7 +55,9 @@ namespace Botellous
             tiempoRojo = tiempoRojo - Time.deltaTime;
             if (tiempoRojo <= 0 && spriteRenderer != null)
             {
-                spriteRenderer.color = Color.white;
+                // Parpadea mientras es invulnerable
+                bool parpadeo = !isDead && Time.time < invulnerableHasta && Mathf.Repeat(Time.time * 16f, 1f) < 0.5f;
+                spriteRenderer.color = parpadeo ? new Color(1f, 1f, 1f, 0.35f) : Color.white;
             }
         }
 
@@ -50,10 +65,19 @@ namespace Botellous
         public void TakeDamage(float amount)
         {
             // Si ya está muerto o el daño no es válido no hacemos nada
-            if (isDead || amount <= 0f)
+            // (Un golpe que quita toda la vida de una vez, como caer al vacío, mata aunque sea invulnerable;
+            // si no, el jugador seguiría cayendo para siempre.)
+            bool golpeLetal = amount >= maxHealth;
+            if (isDead || amount <= 0f || (Time.time < invulnerableHasta && !golpeLetal))
             {
                 return;
             }
+
+            // La dificultad elegida en el menú cambia el daño recibido
+            amount *= GameManager.MultDanoRecibido;
+            invulnerableHasta = Time.time + invulnerableTrasGolpe;
+            Sonido.Play(sonidoHerido, 0.8f, 0.08f);
+            CamaraTemblor.Temblar(0.12f, 0.15f);
 
             currentHealth = Mathf.Max(0f, currentHealth - amount);
             ActualizarBarra();
@@ -68,6 +92,8 @@ namespace Botellous
             if (currentHealth <= 0f)
             {
                 isDead = true;
+                // Sonido de derrota: el mismo, más grave
+                Sonido.Play(sonidoHerido, 1f, 0f, 0.6f);
                 Debug.Log("El jugador ha sido derrotado.", this);
                 // Quita las dagas cogidas en este intento para que no se dupliquen al reiniciar
                 GetComponent<PlayerMov>().QuitarMejorasDelNivel();
@@ -75,7 +101,9 @@ namespace Botellous
                 // (si lo desactivamos, la pantalla se queda en negro)
                 GetComponent<PlayerMov>().enabled = false;
                 GetComponent<Rigidbody2D>().simulated = false;
-                Invoke("ReiniciarNivel", segundosReinicio);
+                // Pantalla de "HAS MUERTO" y vuelta al nivel 1 con fundido
+                GameManager.RegistrarMuerte();
+                GameManager.MostrarGameOver(segundosReinicio);
             }
         }
 
@@ -120,10 +148,10 @@ namespace Botellous
             }
         }
 
-        // Vuelve a cargar la escena actual (se llama con Invoke al morir)
+        // Vuelve a empezar la partida desde el nivel 1 (por si algún script lo llama con Invoke)
         private void ReiniciarNivel()
         {
-            SceneManager.LoadScene(SceneManager.GetActiveScene().name);
+            GameManager.ReiniciarPartida();
         }
     }
 }

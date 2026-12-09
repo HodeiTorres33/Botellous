@@ -20,6 +20,7 @@ public class FinNivel : MonoBehaviour
 
         terminado = true;
         // La escena tiene que estar en File > Build Profiles > Scene List
-        SceneManager.LoadScene(escenaSiguiente);
+        // Pantalla de "NIVEL 2 SUPERADO" con las estadísticas y luego el nivel 3
+        GameManager.CompletarNivel(escenaSiguiente);
     }
 }
