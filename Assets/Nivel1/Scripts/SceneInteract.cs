@@ -96,6 +96,6 @@ public class SceneInteract : MonoBehaviour
         if (cargando) return;
         cargando = true;
 
-        SceneManager.LoadScene(escenaSiguiente);
+        GameManager.CompletarNivel(escenaSiguiente);
     }
 }

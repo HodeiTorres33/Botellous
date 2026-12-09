@@ -161,8 +161,7 @@ public class HoldInteract : MonoBehaviour
     static bool KeyHeld()
     {
 #if ENABLE_INPUT_SYSTEM
-        return Keyboard.current != null &&
-               Keyboard.current.eKey.isPressed;
+        return Controles.Mantenida(Accion.Interactuar);
 #else
         return Input.GetKey(KeyCode.E);
 #endif
@@ -373,7 +372,7 @@ public class HoldInteract : MonoBehaviour
 
         letterRt = NewText(
             "Tecla",
-            "E",
+            Controles.NombreTecla(Accion.Interactuar),
             TextAnchor.MiddleCenter,
             out letterText
         );

@@ -11,6 +11,9 @@ public class PlataformaMovil : MonoBehaviour
     private Vector3 puntoB;
     // true = va hacia el punto B, false = vuelve al punto A
     private bool yendoAB = true;
+    // Jugador que va encima (lo movemos con la plataforma en vez de hacerlo hijo:
+    // hacer hijo a un cuerpo con físicas no lo arrastra bien y la cámara, que es hija del jugador, temblaba)
+    private Rigidbody2D jugadorEncima;
 
     // Guarda los dos extremos del recorrido
     void Start()
@@ -28,7 +31,14 @@ public class PlataformaMovil : MonoBehaviour
             destino = puntoB;
         }
 
+        Vector3 antes = transform.position;
         transform.position = Vector3.MoveTowards(transform.position, destino, velocidad * Time.fixedDeltaTime);
+
+        // El jugador se mueve lo mismo que la plataforma
+        if (jugadorEncima != null)
+        {
+            jugadorEncima.position += (Vector2)(transform.position - antes);
+        }
 
         // Al llegar a un extremo, cambia de sentido
         if (transform.position == destino)
@@ -37,21 +47,25 @@ public class PlataformaMovil : MonoBehaviour
         }
     }
 
-    // Si el jugador se sube, lo hacemos hijo de la plataforma para que se mueva con ella
-    void OnCollisionEnter2D(Collision2D otro)
+    // Si el jugador está de pie encima (le toca por arriba), se mueve con ella
+    void OnCollisionStay2D(Collision2D otro)
     {
-        if (otro.gameObject.CompareTag("Player"))
+        if (!otro.gameObject.CompareTag("Player"))
         {
-            otro.transform.SetParent(transform);
+            return;
         }
+        // Está encima si sus pies están a la altura de la parte de arriba de la plataforma
+        Collider2D mio = otro.otherCollider;
+        bool encima = otro.collider.bounds.min.y >= mio.bounds.max.y - 0.15f;
+        jugadorEncima = encima ? otro.rigidbody : null;
     }
 
-    // Al bajarse deja de ser hijo de la plataforma
+    // Al bajarse deja de moverse con ella
     void OnCollisionExit2D(Collision2D otro)
     {
         if (otro.gameObject.CompareTag("Player"))
         {
-            otro.transform.SetParent(null);
+            jugadorEncima = null;
         }
     }
 }

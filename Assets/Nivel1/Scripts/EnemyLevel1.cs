@@ -100,6 +100,7 @@ public abstract class EnemyLevel1 : MonoBehaviour, IDamageable
     {
         dead = true;
         OnDied?.Invoke(this);
+        GameManager.RegistrarEnemigo();
         DropLoot();
 
         // Premio por matarlo: el jugador recupera vida
